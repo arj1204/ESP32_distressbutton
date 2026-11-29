@@ -2,22 +2,28 @@
 #include <Arduino.h>
 #include "driver/gpio.h"
 
+// Boards: Seeed XIAO ESP32-S3 or a classic ESP32 dev board.
+// The right pins are picked automatically from the board set in platformio.ini (see PINS below).
+
 // ============================================================
 //  FEATURE FLAGS
 // ============================================================
 // 1 = WiFi networks (up to 5) are entered on a setup page from a phone and stored in flash.
-//     Open it by holding SETUP_BUTTON_PIN while powering on. It also opens by itself
-//     at power-on when no network has been saved yet.
+//     The page opens at power-on when no network is saved, or when SETUP_BUTTON_PIN is held
+//     at power-on, or with the two-button combo.
 // 0 = use WIFI_SSID / WIFI_PASS from secrets.h.
 #define ENABLE_WIFI_SETUP 1
 
-// 1 = find the server automatically on the local network (the server announces itself).
-//     Falls back to an address typed on the setup page, then to SERVER_URL.
-// 0 = always use SERVER_URL.
-#define ENABLE_SERVER_DISCOVERY 1
+// 1 = at power-on, if the saved WiFi can't be reached, open the setup page automatically.
+//     Careful: no alerts are sent while the page is open (up to SETUP_PORTAL_TIMEOUT_S),
+//     and after a power cut the router is often still starting up.
+// 0 = open it only when no network is saved, or the setup button is held. (Recommended)
+#define SETUP_IF_WIFI_FAILS 0
 
-// 1 = a server found automatically must prove it knows API_KEY before alerts go to it.
-#define VERIFY_SERVER 1
+// 1 = while a computer is attached over USB, don't deep-sleep: the board stays awake so the
+//     COM port stays open (buttons still work). On battery it deep-sleeps as normal.
+// 0 = always deep-sleep (the COM port disappears while the board sleeps).
+#define USB_KEEPS_AWAKE 1
 
 // ============================================================
 //  TEST FLAGS
@@ -40,16 +46,40 @@
 #define LED_TIMING 1
 
 // ============================================================
-//  BUTTONS
+//  PINS AND BUTTONS (chosen automatically for the board being built)
 // ============================================================
 // activeLow = false: GPIO to 3.3 V, 1 MOhm to GND (pressed = HIGH). The real buttons.
 // activeLow = true : pressed = LOW (the BOOT button). Only ONE such entry is allowed.
-// All pins must be RTC GPIOs (13, 14, 26, 27, 32, 33 are OK).
+// Buttons must be on pins that can wake the chip from deep sleep (RTC GPIOs).
 //
 // ORDER = PRIORITY: when several are pressed together, they are sent top to bottom.
 // TYPE numbers must match ALERT_TYPES in the server's main.py.
 struct ButtonDef { uint8_t pin; uint8_t type; const char* name; bool activeLow; };
 
+#if CONFIG_IDF_TARGET_ESP32S3
+// ---------- Seeed XIAO ESP32-S3 ----------
+// Buttons must be on GPIO 0-21 (only these can wake the S3): D0-D5, D8-D10.
+// Strapping pins: 0, 3, 45, 46. ADC1: GPIO 1-10. User LED: GPIO 21 (lights when LOW).
+const ButtonDef BUTTONS[] = {
+  {1, 1, "I need help",     false},   // D0
+  {2, 3, "I'm overwhelmed", false},   // D1
+  {6, 6, "I want to leave", false},   // D5
+  {4, 2, "I need a break",  false},   // D3
+  {5, 4, "I'm hungry",      false},   // D4
+  {7, 5, "I'm okay",        false},   // D8
+#if ENABLE_BOOT_BUTTON_TEST
+  {0, 7, "TEST",            true},    // BOOT button, lowest priority
+#endif
+};
+const uint8_t BUZZER_PIN       = 8;   // D9: buzzer via NPN, or an LED + 330 Ohm
+const uint8_t BATTERY_PIN      = 3;   // D2: ADC1, used later (GPIO 9 / D10 is better: not a strapping pin)
+const uint8_t SETUP_BUTTON_PIN = 6;   // D5 "I want to leave": hold it while powering on
+const uint8_t COMBO_PIN_A      = 5;   // D4 "I'm hungry"
+const uint8_t COMBO_PIN_B      = 7;   // D8 "I'm okay"
+
+#else
+// ---------- Classic ESP32 (ESP32-WROVER-E dev board) ----------
+// Never use: 1, 3 (USB serial), 6-11 (flash), 16, 17 (PSRAM). Boot pins: 0, 2, 5, 12, 15.
 const ButtonDef BUTTONS[] = {
   {13, 1, "I need help",     false},
   {26, 3, "I'm overwhelmed", false},
@@ -58,31 +88,42 @@ const ButtonDef BUTTONS[] = {
   {27, 4, "I'm hungry",      false},
   {32, 5, "I'm okay",        false},
 #if ENABLE_BOOT_BUTTON_TEST
-  {0,  7, "TEST",            true},     // BOOT button, lowest priority
+  {0,  7, "TEST",            true},   // BOOT button, lowest priority
 #endif
 };
-const uint8_t NUM_BUTTONS = sizeof(BUTTONS) / sizeof(BUTTONS[0]);
+const uint8_t BUZZER_PIN       = 25;  // buzzer via NPN, or an LED + 330 Ohm. 2 = onboard LED
+const uint8_t BATTERY_PIN      = 35;  // ADC1, used later
+const uint8_t SETUP_BUTTON_PIN = 33;  // "I want to leave": hold it while powering on
+const uint8_t COMBO_PIN_A      = 27;  // "I'm hungry"
+const uint8_t COMBO_PIN_B      = 32;  // "I'm okay"
+#endif
 
-// ============================================================
-//  OTHER PINS
-// ============================================================
-// Avoid: 1,3 (USB serial), 6-11 (flash), 16,17 (PSRAM), 2,5,12,15 (boot pins)
-const uint8_t BUZZER_PIN  = 25;   // buzzer via NPN, or an LED + 330 Ohm. Use 2 for the onboard LED.
-const uint8_t BATTERY_PIN = 35;   // ADC1, used later
+const uint8_t NUM_BUTTONS = sizeof(BUTTONS) / sizeof(BUTTONS[0]);
 
 // ============================================================
 //  WIFI SETUP PAGE (ENABLE_WIFI_SETUP = 1)
 // ============================================================
-const uint8_t  SETUP_BUTTON_PIN       = 33;    // "I want to leave": hold it while powering on
 const uint32_t SETUP_HOLD_MS          = 3000;  // how long it must be held
 const uint16_t SETUP_PORTAL_TIMEOUT_S = 180;   // the setup page closes after 3 minutes
+
+// ============================================================
+//  WIFI RESET COMBO (ENABLE_WIFI_SETUP = 1)
+// ============================================================
+// Press BOTH of these buttons together (within COMBO_JOIN_MS) and hold:
+//   5 s  -> 3 blinks. Let go: the setup page opens (add a network, or update a password).
+//   10 s -> 1 long blink. ALL saved networks are erased, then the setup page opens.
+// Released before 5 s = two ordinary presses, both alerts are sent.
+// Use two low-priority buttons: their alerts wait while both are held.
+const uint32_t COMBO_JOIN_MS        = 500;     // max gap between pressing the two buttons
+const uint32_t COMBO_SETUP_HOLD_MS  = 5000;    // hold this long for the setup page
+const uint32_t COMBO_ERASE_HOLD_MS  = 10000;   // hold this long to erase all saved networks
 
 // ============================================================
 //  SERVER
 // ============================================================
 const char* const DEVICE_ID  = "dev1";
-// Last resort: used only if no server is found automatically and none was typed on the
-// setup page for this network. Set to "" to rely on discovery and the setup page only.
+// Where alerts go, in this order: address typed on the setup page for this network,
+// then "server=" in /config.txt, then this. Set to "" to disable this last resort.
 const char* const SERVER_URL = "http://192.168.100.78:8000/api/alert";
 const uint32_t    WIFI_TIMEOUT_MS = 15000;
 const uint16_t    TEST_BATTERY_MV = 3900;   // placeholder until the battery divider exists
@@ -90,8 +131,9 @@ const uint16_t    TEST_BATTERY_MV = 3900;   // placeholder until the battery div
 // ============================================================
 //  TIMING (ms)
 // ============================================================
-const uint16_t DEBOUNCE_MS      = 40;     // button filtering, not feedback
-const uint16_t STARTUP_DELAY_MS = 500;    // lets the serial monitor connect; set 0 in production
+const uint16_t DEBOUNCE_MS     = 40;      // button filtering, not feedback
+const uint16_t SERIAL_WAIT_MS  = 2000;    // power-on only: wait this long for the COM port to open
+                                          // (0 = don't wait). Wakes from sleep never wait.
 
 #if LED_TIMING
 const uint16_t BEEP_SHORT_MS    = 300;
@@ -112,22 +154,7 @@ const uint64_t SLEEP_TIMER_US      = 30ULL * 1000000ULL;   // timer wake interva
 const uint32_t STUCK_RECHECK_MIN_S = 30;      // first re-check of a stuck button
 const uint32_t STUCK_RECHECK_MAX_S = 600;     // longest gap (10 min) while it stays stuck
 const uint32_t MAX_AWAKE_MS        = 60000;   // safety cap: never stay awake longer than 60 s
-                                              // (the setup page is the one exception)
-
-
-// ============================================================
-//  WIFI RESET COMBO (ENABLE_WIFI_SETUP = 1)
-// ============================================================
-// Press BOTH of these buttons together (within COMBO_JOIN_MS) and hold:
-//   5 s  -> 3 blinks. Let go: the setup page opens (add a network, or update a password).
-//   10 s -> 1 long blink. ALL saved networks are erased, then the setup page opens.
-// Released before 5 s = two ordinary presses, both alerts are sent.
-// Use two low-priority buttons: their alerts wait while both are held.
-const uint8_t  COMBO_PIN_A          = 27;      // "I'm hungry"
-const uint8_t  COMBO_PIN_B          = 32;      // "I'm okay"
-const uint32_t COMBO_JOIN_MS        = 500;     // max gap between pressing the two buttons
-const uint32_t COMBO_SETUP_HOLD_MS  = 5000;    // hold this long for the setup page
-const uint32_t COMBO_ERASE_HOLD_MS  = 10000;   // hold this long to erase all saved networks
+                                              // (except on the setup page, or with USB_KEEPS_AWAKE)
 
 // ============================================================
 //  ALERTS

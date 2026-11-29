@@ -35,6 +35,32 @@ void beepTimes(uint8_t n) {
   }
 }
 
+// ---------- USB ----------
+// True while a computer is attached over USB. On the ESP32-S3 the COM port is the chip's own
+// USB, which switches off in deep sleep. (Boards with a USB-to-serial chip keep their COM port
+// during sleep, so they always return false here and sleep normally.)
+bool usbHostPresent() {
+#if ARDUINO_USB_CDC_ON_BOOT && ARDUINO_USB_MODE
+  return Serial.isPlugged();     // USB Serial/JTAG: the computer is talking to the board
+#elif ARDUINO_USB_CDC_ON_BOOT
+  return (bool)Serial;           // TinyUSB CDC: a terminal has the port open
+#else
+  return false;
+#endif
+}
+
+// Called instead of deep sleep while a computer is attached (USB_KEEPS_AWAKE = 1):
+// stays awake so the COM port stays open. Buttons keep working; WiFi is switched off.
+// Unplug USB and the next idle period deep-sleeps as normal.
+void stayAwakeForUsb() {
+  static bool announced = false;
+  wifiOff();
+  if (!announced) {
+    Serial.println("USB connected: staying awake instead of deep sleep (COM port stays open)");
+    announced = true;
+  }
+}
+
 // ---------- Buttons ----------
 // True if button i is physically pressed right now (handles both polarities).
 bool isPressed(uint8_t i) {
@@ -296,17 +322,6 @@ uint16_t handleCombo(uint16_t presses) {
 void setup() {
   setCpuFrequencyMhz(80);                  // saves power, still enough for WiFi
   Serial.begin(115200);
-  delay(STARTUP_DELAY_MS);
-
-  Serial.printf("Chip: %s rev %d\n", ESP.getChipModel(), ESP.getChipRevision());
-  Serial.printf("Test (BOOT) button: %s\n", ENABLE_BOOT_BUTTON_TEST ? "ENABLED" : "masked");
-  Serial.printf("Timer wake: %s\n", ENABLE_TIMER_WAKEUP ? "ENABLED" : "disabled");
-#if ENABLE_WIFI_SETUP
-  Serial.printf("WiFi: setup page enabled, %u network(s) saved\n", (unsigned)savedNetworkCount());
-#else
-  Serial.println("WiFi: fixed network from secrets.h");
-#endif
-  Serial.printf("Server: %s\n", ENABLE_SERVER_DISCOVERY ? "found automatically" : SERVER_URL);
 
   pinMode(BUZZER_PIN, OUTPUT);
   digitalWrite(BUZZER_PIN, LOW);
@@ -314,6 +329,23 @@ void setup() {
   wakeCause = esp_sleep_get_wakeup_cause();
   uint64_t woke    = wakePinMask();                     // buttons that woke us (sent below)
   bool     powerOn = (wakeCause == ESP_SLEEP_WAKEUP_UNDEFINED);
+
+  // Power-on only: give the computer a moment to open the COM port so the first lines aren't
+  // lost. Wakes from sleep never wait: an alert must go out quickly.
+  if (powerOn) {
+    uint32_t t0 = millis();
+    while (!Serial && millis() - t0 < SERIAL_WAIT_MS) delay(10);
+  }
+
+  Serial.printf("Chip: %s rev %d\n", ESP.getChipModel(), ESP.getChipRevision());
+  Serial.printf("Test (BOOT) button: %s\n", ENABLE_BOOT_BUTTON_TEST ? "ENABLED" : "masked");
+  Serial.printf("Timer wake: %s\n", ENABLE_TIMER_WAKEUP ? "ENABLED" : "disabled");
+  Serial.printf("Deep sleep with USB attached: %s\n", USB_KEEPS_AWAKE ? "skipped (COM port stays open)" : "yes");
+#if ENABLE_WIFI_SETUP
+  Serial.printf("WiFi: setup page enabled, %u network(s) saved\n", (unsigned)savedNetworkCount());
+#else
+  Serial.println("WiFi: fixed network from secrets.h");
+#endif
 
   for (uint8_t i = 0; i < NUM_BUTTONS; i++) {
     pinMode(BUTTONS[i].pin, BUTTONS[i].activeLow ? INPUT_PULLUP : INPUT_PULLDOWN);
@@ -332,20 +364,30 @@ void setup() {
   printWakeReason();
   lastActivityMs = millis();
 
+
 #if ENABLE_WIFI_SETUP
-  // Fresh power-on or reset (not a wake from sleep): open the WiFi setup page if no network
-  // is saved yet, or if the setup button is held. Never runs on a button wake, so it can't
-  // delay an alert.
-  if (powerOn && (savedNetworkCount() == 0 || setupButtonHeld())) {
-    beepTimes(3);                                          // 3 blinks: setup mode
-    if (runSetupPortal(SETUP_PORTAL_TIMEOUT_S)) beepTimes(2);
-    else                                        beep(BEEP_LONG_MS);
-    wifiOff();
+  // Fresh power-on or reset (never on a button wake, so it can't delay an alert):
+  // open the setup page if no network is saved yet, or if the setup button is held.
+  if (powerOn) {
+    bool openSetup = (savedNetworkCount() == 0) || setupButtonHeld();
+#if SETUP_IF_WIFI_FAILS
+    if (!openSetup && !connectWiFi(WIFI_TIMEOUT_MS)) {
+      Serial.println("WiFi: saved networks unavailable, opening the setup page");
+      openSetup = true;
+    }
+#endif
+    if (openSetup) {
+      wifiOff();
+      beepTimes(3);                                        // 3 blinks: setup mode
+      if (runSetupPortal(SETUP_PORTAL_TIMEOUT_S)) beepTimes(2);
+      else                                        beep(BEEP_LONG_MS);
+      wifiOff();
+    }
     lastActivityMs = millis();
   }
 #endif
 
-    // Buttons that woke us, as a checkButtons()-style mask (bit i = BUTTONS[i]).
+  // Buttons that woke us, as a checkButtons()-style mask (bit i = BUTTONS[i]).
   uint16_t wokeButtons = 0;
   for (uint8_t i = 0; i < NUM_BUTTONS; i++)
     if (woke & (1ULL << BUTTONS[i].pin)) wokeButtons |= (1u << i);
@@ -371,6 +413,11 @@ void loop() {
   for (uint8_t i = 0; i < NUM_BUTTONS; i++)            // priority order
     if (presses & (1u << i)) handleAlert(BUTTONS[i]);
 
-  if (millis() - lastActivityMs > AWAKE_WINDOW_MS || millis() > MAX_AWAKE_MS) goToSleep();
+  // Quiet for AWAKE_WINDOW_MS (or awake too long): deep sleep, unless a computer is attached
+  // over USB, in which case stay awake so its COM port isn't closed.
+  if (millis() - lastActivityMs > AWAKE_WINDOW_MS || millis() > MAX_AWAKE_MS) {
+    if (USB_KEEPS_AWAKE && usbHostPresent()) stayAwakeForUsb();
+    else                                     goToSleep();
+  }
   delay(1);
 }
