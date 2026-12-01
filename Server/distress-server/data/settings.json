@@ -1,0 +1,82 @@
+{
+  "device_api_key": "N2VDTAeIYg2wHgeOAUe6piZ6eCc-ivF5",
+  "telegram": {
+    "bot_token": "9258745181:AAFv5jt9S6JiIpssrR8Y42Rd4tye0tmngOY",
+    "enabled": true
+  },
+  "caregivers": {
+    "0001": {
+      "chat_ids": [
+        "1243901668"
+      ],
+      "code": "523cfa90"
+    },
+    "0002": {
+      "chat_ids": [],
+      "code": "8af932b1"
+    }
+  },
+  "server": {
+    "port": 8000,
+    "bind": "0.0.0.0",
+    "mdns": true,
+    "announce_ip": ""
+  },
+  "buttons": {
+    "1": {
+      "label": "I need help",
+      "icon": "✋",
+      "alert": true,
+      "silent": false
+    },
+    "2": {
+      "label": "I need a break",
+      "icon": "⏸️",
+      "alert": true,
+      "silent": false
+    },
+    "3": {
+      "label": "I'm overwhelmed",
+      "icon": "😵",
+      "alert": true,
+      "silent": false
+    },
+    "4": {
+      "label": "I'm hungry",
+      "icon": "🍎",
+      "alert": true,
+      "silent": true
+    },
+    "5": {
+      "label": "I'm okay",
+      "icon": "👍",
+      "alert": true,
+      "silent": true
+    },
+    "6": {
+      "label": "I want to leave",
+      "icon": "🚪",
+      "alert": true,
+      "silent": false
+    },
+    "7": {
+      "label": "Test button",
+      "icon": "🧪",
+      "alert": true,
+      "silent": true
+    }
+  },
+  "monitoring": {
+    "offline_alerts": false,
+    "offline_after_min": 60
+  },
+  "battery": {
+    "empty_mv": 3300,
+    "full_mv": 4200
+  },
+  "retention_days": 30,
+  "startup": {
+    "open_browser": true,
+    "autostart": false
+  }
+}

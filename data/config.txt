@@ -1,5 +1,0 @@
-user_id=0001
-user_info=king
-location=calicut
-server=http://192.168.0.44:8000/api/alert
-api_key=N2VDTAeIYg2wHgeOAUe6piZ6eCc-ivF5

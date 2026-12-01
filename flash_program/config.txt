@@ -1,0 +1,4 @@
+user_id=0123
+user_info=user123
+location=India
+server=http://192.168.0.44:8000/api/alert

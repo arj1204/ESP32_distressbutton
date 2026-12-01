@@ -1,0 +1,705 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Distress Server</title>
+<style>
+:root{
+  --bg:#f5f6f8; --panel:#fff; --ink:#1c2230; --muted:#667085; --line:#e3e6ec;
+  --accent:#2f6fde; --ok:#1f8a4c; --ok-bg:#e6f5ec; --warn:#a36200; --warn-bg:#fdf3e1;
+  --bad:#c0392b; --bad-bg:#fbe9e7; --dup-bg:#eef0f3; --test-bg:#eaf1fd;
+  --mono:ui-monospace,SFMono-Regular,Consolas,"Cascadia Mono",monospace;
+  --term-bg:#11151c; --term-ink:#d6dde8; --hl:#fff3b0;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#0f1218; --panel:#171b23; --ink:#e4e8ef; --muted:#8a94a6; --line:#2a303c;
+    --accent:#6b9cff; --ok:#4cc27c; --ok-bg:#15291e; --warn:#e0a040; --warn-bg:#2d2414;
+    --bad:#ff7a6b; --bad-bg:#331a18; --dup-bg:#1e232c; --test-bg:#16233a; --hl:#4a4320;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+header h1{font-size:16px;margin:0 8px 0 0}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:99px;font-size:12px;background:var(--dup-bg);color:var(--muted);white-space:nowrap}
+.pill::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
+.pill.ok{background:var(--ok-bg);color:var(--ok)} .pill.warn{background:var(--warn-bg);color:var(--warn)} .pill.bad{background:var(--bad-bg);color:var(--bad)}
+header .spacer{flex:1}
+nav{display:flex;gap:2px;padding:0 16px;background:var(--panel);border-bottom:1px solid var(--line);overflow-x:auto}
+nav button{border:0;background:none;color:var(--muted);padding:10px 14px;font:inherit;cursor:pointer;border-bottom:2px solid transparent;white-space:nowrap}
+nav button.active{color:var(--ink);border-bottom-color:var(--accent);font-weight:600}
+main{padding:16px;max-width:1400px;margin:0 auto}
+section.tab{display:none} section.tab.active{display:block}
+.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.card h2{font-size:14px;margin:0 0 10px;display:flex;align-items:center;gap:8px}
+.card h2 .pill{margin-left:auto}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:13px} .kv dt{color:var(--muted)} .kv dd{margin:0;word-break:break-all}
+.muted{color:var(--muted)} .small{font-size:12px}
+.banner{padding:10px 14px;border-radius:8px;margin-bottom:10px;display:flex;gap:10px;align-items:center}
+.banner.warn{background:var(--warn-bg);color:var(--warn)} .banner.bad{background:var(--bad-bg);color:var(--bad)}
+.banner button{margin-left:auto}
+button.btn,.btn{font:inherit;font-size:13px;padding:6px 12px;border-radius:7px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+.btn:hover{border-color:var(--accent)} .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.danger{color:var(--bad)} .btn:disabled{opacity:.5;cursor:default}
+.btn.attn{background:var(--warn-bg);color:var(--warn);border-color:var(--warn)}
+input,select,textarea{font:inherit;font-size:13px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+textarea{width:100%;font-family:var(--mono)}
+label.field{display:block;margin:0 0 10px} label.field>span{display:block;font-size:12px;color:var(--muted);margin-bottom:3px}
+label.field input:not([type=checkbox]),label.field select{width:100%}
+label.check{display:flex;gap:8px;align-items:center;margin:0 0 10px;cursor:pointer}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.toolbar input[type=search]{min-width:200px}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;color:var(--muted);font-weight:600;position:sticky;top:0;background:var(--panel)}
+.tablewrap{max-height:65vh;overflow:auto;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+tr.OK td{background:var(--ok-bg)} tr.DUPLICATE td{background:var(--dup-bg);color:var(--muted)}
+tr.BADKEY td{background:var(--bad-bg)} tr.TEST td{background:var(--test-bg)}
+tr.clickable{cursor:pointer}
+td.mono,.mono{font-family:var(--mono);font-size:12px}
+.lvl-warn{color:var(--warn)} .lvl-error{color:var(--bad);font-weight:600}
+.src{font-family:var(--mono);font-size:11px;padding:1px 6px;border-radius:4px;background:var(--dup-bg)}
+.src.SERIAL{background:#e9e3fb;color:#5b3fb5} .src.TELEGRAM{background:#e0f0fb;color:#1f6fa8}
+.src.DEVICE{background:var(--ok-bg);color:var(--ok)} .src.SERVER{background:var(--dup-bg);color:var(--muted)}
+@media (prefers-color-scheme: dark){.src.SERIAL{background:#2a2245;color:#b7a4ff}.src.TELEGRAM{background:#13283a;color:#7cc0f0}}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media (max-width:900px){.split{grid-template-columns:1fr}}
+.term{background:var(--term-bg);color:var(--term-ink);font-family:var(--mono);font-size:12px;height:60vh;overflow:auto;border-radius:8px;padding:8px 10px;white-space:pre-wrap;word-break:break-all}
+.term .ln{padding:0 2px;border-radius:3px} .term .t{color:#7d8799;margin-right:8px;user-select:none}
+.term .ln.hl,.hl td{background:var(--hl)!important;color:#000}
+.term .ln.err{color:#ff8b7d} .term .ln.warn{color:#f0c060}
+.term .ln[data-evt]{cursor:pointer;text-decoration:underline dotted #7d8799}
+.edit td{padding:4px}
+.edit input[type=text]{width:100%}
+.badge{font-size:11px;padding:1px 7px;border-radius:99px;background:var(--dup-bg);color:var(--muted)}
+.badge.ok{background:var(--ok-bg);color:var(--ok)} .badge.bad{background:var(--bad-bg);color:var(--bad)}
+#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--panel);padding:10px 16px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90vw;z-index:20}
+#toast.show{opacity:1} #toast.bad{background:var(--bad);color:#fff}
+dialog{border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);max-width:520px}
+dialog::backdrop{background:rgba(0,0,0,.4)}
+.keybox{font-family:var(--mono);background:var(--bg);padding:10px;border-radius:6px;word-break:break-all;user-select:all;margin:10px 0}
+.help{font-size:12px;color:var(--muted);margin:-4px 0 10px}
+.help code{font-family:var(--mono);background:var(--bg);padding:0 4px;border-radius:3px}
+.result{font-size:13px;margin-top:8px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Distress Server</h1>
+  <span id="pill-server" class="pill">connecting</span>
+  <span id="pill-tg" class="pill">Telegram</span>
+  <span id="pill-key" class="pill">Device key</span>
+  <span class="spacer"></span>
+  <button class="btn" id="btn-restart">Restart server</button>
+  <button class="btn danger" id="btn-stop">Stop</button>
+</header>
+<nav>
+  <button data-tab="overview" class="active">Overview</button>
+  <button data-tab="activity">Alerts</button>
+  <button data-tab="logs">Server log</button>
+  <button data-tab="serial">Live view</button>
+  <button data-tab="settings">Settings</button>
+</nav>
+
+<main>
+<!-- ================= OVERVIEW ================= -->
+<section class="tab active" id="tab-overview">
+  <div id="banners"></div>
+  <div class="grid">
+    <div class="card">
+      <h2>Server <span id="ov-server-pill" class="pill ok">running</span></h2>
+      <dl class="kv" id="ov-server"></dl>
+    </div>
+    <div class="card">
+      <h2>Telegram <span id="ov-tg-pill" class="pill"></span></h2>
+      <dl class="kv" id="ov-tg"></dl>
+    </div>
+    <div class="card">
+      <h2>Send a test press</h2>
+      <p class="help">Goes through exactly the same path as a real button press, including Telegram. The message is marked as a test.</p>
+      <div class="row">
+        <select id="sim-type"></select>
+        <select id="sim-user"></select>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <input type="text" id="sim-msg" placeholder="Message (optional)" maxlength="500" style="flex:1;min-width:140px">
+        <button class="btn primary" id="btn-sim">Send</button>
+      </div>
+      <div class="result" id="sim-result"></div>
+    </div>
+  </div>
+  <div class="card" style="margin-top:14px">
+    <h2>Devices</h2>
+    <div id="ov-devices"></div>
+  </div>
+  <div class="card" style="margin-top:14px">
+    <h2>Latest alerts <button class="btn small" style="margin-left:auto" data-goto="activity">See all</button></h2>
+    <div id="ov-recent"></div>
+  </div>
+</section>
+
+<!-- ================= ALERTS ================= -->
+<section class="tab" id="tab-activity">
+  <div class="toolbar">
+    <select id="ev-status">
+      <option value="">All results</option><option>OK</option><option>DUPLICATE</option>
+      <option value="BAD KEY">BAD KEY</option><option>TEST</option>
+    </select>
+    <input type="search" id="ev-search" placeholder="Search user, message, device, event, button...">
+    <span class="muted small">Click a row to see everything logged for that event.</span>
+  </div>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>Time (IST)</th><th>Result</th><th>User</th><th>Device</th><th>Button</th><th>Message</th><th>Location</th>
+        <th>Event</th><th>Battery</th><th>RSSI</th><th>Telegram</th><th>From</th></tr></thead>
+      <tbody id="ev-body"></tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ================= LOG ================= -->
+<section class="tab" id="tab-logs">
+  <div class="toolbar">
+    <label class="check" style="margin:0"><input type="checkbox" class="lg-src" value="SERVER" checked> Server</label>
+    <label class="check" style="margin:0"><input type="checkbox" class="lg-src" value="DEVICE" checked> Device</label>
+    <label class="check" style="margin:0"><input type="checkbox" class="lg-src" value="TELEGRAM" checked> Telegram</label>
+    <select id="lg-level"><option value="">All levels</option><option value="warn">Warnings + errors</option><option value="error">Errors only</option></select>
+    <input type="search" id="lg-search" placeholder="Search, or an event ID">
+    <span class="spacer" style="flex:1"></span>
+    <button class="btn danger" id="btn-clear-log">Clear log</button>
+  </div>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th style="width:150px">Time (IST)</th><th style="width:90px">Source</th><th style="width:110px">Device</th><th style="width:150px">Event</th><th>Message</th></tr></thead>
+      <tbody id="lg-body"></tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ================= LIVE VIEW ================= -->
+<section class="tab" id="tab-serial">
+  <div class="card" style="margin-bottom:12px">
+    <div class="row">
+      <span class="small muted">What the server saw (device, Telegram, server)</span>
+      <span class="spacer" style="flex:1"></span>
+      <label class="check" style="margin:0"><input type="checkbox" id="se-autoscroll" checked> Auto-scroll</label>
+      <input type="search" id="se-filter" placeholder="Filter lines">
+      <button class="btn" id="se-clear">Clear view</button>
+    </div>
+    <p class="help" style="margin:8px 0 0">Click a line that has an event ID to highlight every line for the same event.</p>
+  </div>
+  <div class="term" id="se-server"></div>
+</section>
+
+<!-- ================= SETTINGS ================= -->
+<section class="tab" id="tab-settings">
+  <div class="grid">
+    <div class="card">
+      <h2>Telegram alerts</h2>
+      <label class="check"><input type="checkbox" id="tg-enabled"> Send alerts to Telegram</label>
+      <label class="field"><span>Bot token</span>
+        <input type="password" id="tg-token" autocomplete="off" placeholder="paste a new token to change it"></label>
+      <div class="help" id="tg-token-current"></div>
+      <p class="help">One bot serves every user. Alerts go to the caregivers set for that user in <b>Users and caregivers</b> below.
+        A caregiver can message the bot <code>/id</code> to see their chat ID.</p>
+      <div class="row">
+        <button class="btn primary" id="tg-save">Save</button>
+        <button class="btn" id="tg-test">Send test message</button>
+        <button class="btn danger" id="tg-clear-token">Remove token</button>
+      </div>
+      <div class="result" id="tg-result"></div>
+    </div>
+
+    <div class="card">
+      <h2>Security</h2>
+      <p class="help">The device key must match <code>API_KEY</code> in the firmware's <code>secrets.h</code>. Devices with a different key are rejected and appear as BAD KEY.</p>
+      <dl class="kv" style="margin-bottom:10px"><dt>Current key</dt><dd class="mono" id="sec-current"></dd></dl>
+      <label class="field"><span>Use an existing key (paste from secrets.h)</span>
+        <input type="password" id="sec-key" autocomplete="off"></label>
+      <div class="row">
+        <button class="btn primary" id="sec-save">Save key</button>
+        <button class="btn" id="sec-rotate">Generate a new key</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Startup</h2>
+      <label class="check"><input type="checkbox" id="st-browser"> Open this dashboard when the server starts</label>
+      <label class="check"><input type="checkbox" id="st-autostart"> Start the server when I log in to Windows</label>
+      <p class="help" id="st-autostart-help">Runs in the background without a window. Nothing needs admin rights.</p>
+      <button class="btn primary" id="st-save">Save</button>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <h2>Users and caregivers</h2>
+    <p class="help">Each ESP32 sends a <b>user ID</b> and name with every alert. Put the caregiver's Telegram chat ID next to the user ID and all alert details go to that chat.
+      Or let caregivers link themselves: send them the <b>link</b> (or tell them to message the bot <code>/link &lt;user ID&gt; &lt;code&gt;</code>); the bot adds their chat ID here. Only people with the code can link.</p>
+    <table class="edit"><thead><tr><th style="width:150px">User ID</th><th style="width:140px">Name (from the ESP32)</th>
+      <th>Caregiver chat IDs (comma or space separated)</th><th style="width:100px">Code</th><th style="width:230px"></th></tr></thead>
+      <tbody id="cg-body"></tbody></table>
+    <div class="row" style="margin-top:10px">
+      <button class="btn" id="cg-add">Add user</button>
+      <button class="btn primary" id="cg-save">Save caregivers</button>
+      <span class="muted small" id="cg-note"></span>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <h2>Buttons</h2>
+    <p class="help">Type numbers must match the firmware's <code>config.h</code>. Silent messages arrive without sound (good for "I'm okay").</p>
+    <table class="edit"><thead><tr><th style="width:70px">Type</th><th style="width:70px">Icon</th><th>What the button says</th>
+      <th style="width:90px">Alert</th><th style="width:90px">Silent</th><th style="width:60px"></th></tr></thead>
+      <tbody id="bt-body"></tbody></table>
+    <div class="row" style="margin-top:10px">
+      <button class="btn" id="bt-add">Add type</button>
+      <button class="btn primary" id="bt-save">Save buttons</button>
+    </div>
+  </div>
+
+  <div class="grid" style="margin-top:14px">
+    <div class="card">
+      <h2>Monitoring and history</h2>
+      <label class="check"><input type="checkbox" id="mo-offline"> Alert when a device goes quiet, and when it comes back</label>
+      <label class="field"><span>Quiet for how many minutes counts as offline</span><input type="number" id="mo-minutes" min="1" max="10080"></label>
+      <p class="help">Only useful once the firmware sends regular heartbeats. With press-only firmware, leave this off.</p>
+      <div class="row">
+        <label class="field" style="flex:1"><span>Battery empty (mV)</span><input type="number" id="ba-empty"></label>
+        <label class="field" style="flex:1"><span>Battery full (mV)</span><input type="number" id="ba-full"></label>
+      </div>
+      <label class="field"><span>Keep history for (days)</span><input type="number" id="mo-retention" min="1" max="3650"></label>
+      <button class="btn primary" id="mo-save">Save</button>
+    </div>
+
+    <div class="card">
+      <h2>Network</h2>
+      <label class="field"><span>Port</span><input type="number" id="nw-port" min="1024" max="65535"></label>
+      <label class="field"><span>Who can send alerts</span>
+        <select id="nw-bind"><option value="0.0.0.0">Devices on the WiFi (normal)</option><option value="127.0.0.1">This PC only (testing)</option></select></label>
+      <label class="check"><input type="checkbox" id="nw-mdns"> Announce on the WiFi so devices find this server automatically (mDNS)</label>
+      <label class="field"><span>Announce IP (leave empty for automatic)</span><input type="text" id="nw-ip" placeholder="e.g. 192.168.1.20"></label>
+      <p class="help">Set the IP if the wrong address is announced (VPN, Hyper-V or WSL adapters). Changes here need a restart.
+        If you change the port, the dashboard moves to the new port too.</p>
+      <button class="btn primary" id="nw-save">Save</button>
+    </div>
+  </div>
+</section>
+</main>
+
+<dialog id="keydlg">
+  <h3 style="margin-top:0">New device key</h3>
+  <p>Copy this into <code>API_KEY</code> in the firmware's <code>secrets.h</code> and reflash. It will not be shown again. Until you reflash, the device's alerts will be rejected.</p>
+  <div class="keybox" id="keydlg-key"></div>
+  <div class="row"><button class="btn primary" id="keydlg-copy">Copy</button><button class="btn" id="keydlg-close">Done</button></div>
+</dialog>
+<div id="toast"></div>
+
+<script>
+"use strict";
+let S = null;                 // everything the server told us
+let hlEvent = null;           // event ID highlighted across views
+const MAX_LOGS = 3000;
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmtTime = t => t ? new Date(t * 1000).toLocaleString("en-IN", {timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false}) : "-";
+const fmtClock = t => new Date(t * 1000).toLocaleTimeString("en-IN", {timeZone: "Asia/Kolkata", hour12: false});
+function ago(t){ if(!t) return "never"; const s = Math.max(0, Date.now()/1000 - t);
+  if(s < 60) return Math.round(s) + " s ago"; if(s < 3600) return Math.round(s/60) + " min ago";
+  if(s < 86400) return Math.round(s/3600) + " h ago"; return Math.round(s/86400) + " days ago"; }
+
+function toast(msg, bad){ const t = $("toast"); t.textContent = msg; t.className = "show" + (bad ? " bad" : "");
+  clearTimeout(toast.h); toast.h = setTimeout(() => t.className = "", bad ? 6000 : 2500); }
+
+async function api(path, body){
+  const r = await fetch(path, {method: body === undefined ? "GET" : "POST",
+    headers: {"Content-Type": "application/json", "X-CSRF": S ? S.csrf : ""},
+    body: body === undefined ? undefined : JSON.stringify(body)});
+  let data = {}; try { data = await r.json(); } catch(e) {}
+  if(!r.ok){ const d = data.detail; throw new Error(typeof d === "string" ? d : (d ? JSON.stringify(d) : "HTTP " + r.status)); }
+  return data;
+}
+async function act(btn, fn){ if(btn) btn.disabled = true;
+  try { return await fn(); } catch(e){ toast(e.message, true); } finally { if(btn) btn.disabled = false; } }
+
+// ---------- tabs ----------
+function showTab(name){
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
+  document.querySelectorAll("section.tab").forEach(s => s.classList.toggle("active", s.id === "tab-" + name));
+  if(name === "serial"){ scrollTerms(true); }
+  try { localStorage.setItem("tab", name); } catch(e) {}
+}
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+document.querySelectorAll("[data-goto]").forEach(b => b.onclick = () => showTab(b.dataset.goto));
+
+// ---------- loading ----------
+async function load(){
+  S = await api("/api/state");
+  S.logs.reverse();                       // oldest first internally
+  renderAll();
+  fillSettings();
+}
+function renderAll(){ renderHeader(); renderOverview(); renderEvents(); renderLogs(); renderSerial(true); }
+
+function userList(){          // users seen on alerts plus users set up in Settings
+  const m = new Map();
+  for(const u of (S.users || [])) m.set(u.user_id, {user_id: u.user_id, user_name: u.user_name || ""});
+  for(const id of Object.keys(S.settings.caregivers || {})) if(!m.has(id)) m.set(id, {user_id: id, user_name: ""});
+  return [...m.values()];
+}
+function deviceName(id){ return id; }
+function who(name, id){ return name && id && name !== id ? `${name}(${id})` : (name || id || ""); }   // don(0001)
+function buttonInfo(t){ return (S.settings.buttons || {})[String(t)] || {label: "Button " + t, icon: ""}; }
+
+// ---------- header + overview ----------
+function setPill(el, cls, text){ el.className = "pill " + cls; el.textContent = text; }
+function renderHeader(){
+  const st = S.status;
+  setPill($("pill-server"), "ok", "Server running");
+  const tg = st.telegram;
+  setPill($("pill-tg"), !tg.enabled ? "" : !tg.configured ? "warn" : tg.last_error ? "bad" : "ok",
+    !tg.enabled ? "Telegram off" : !tg.configured ? "Telegram not set up" : tg.last_error ? "Telegram failing" : "Telegram ready");
+  setPill($("pill-key"), st.device_key_set ? "ok" : "bad", st.device_key_set ? "Device key set" : "No device key");
+  const rb = $("btn-restart");
+  rb.className = "btn" + (st.restart_pending ? " attn" : "");
+  rb.textContent = st.restart_pending ? "Restart to apply changes" : "Restart server";
+}
+
+function renderOverview(){
+  const st = S.status, tg = st.telegram, set = S.settings;
+  const b = [];
+  if(!st.device_key_set) b.push(["bad", "No device key is set, so every alert from the ESP32 is rejected.", "Set key", "settings"]);
+  if(tg.enabled && !tg.configured) b.push(["warn", "Telegram is not set up. Alerts are recorded here but nobody is notified.", "Set up", "settings"]);
+  if(tg.last_error) b.push(["bad", "Last Telegram failure (chat " + tg.last_error.chat + ", " + fmtTime(tg.last_error.at) + "): " + tg.last_error.reason, "Settings", "settings"]);
+  if(st.restart_pending) b.push(["warn", "Some network settings change only after a restart.", "Restart now", "restart"]);
+  if(set.server.bind === "127.0.0.1") b.push(["warn", "The server only accepts alerts from this PC. Devices on the WiFi cannot reach it.", "Change", "settings"]);
+  $("banners").innerHTML = b.map((x, i) => `<div class="banner ${x[0]}"><span>${esc(x[1])}</span><button class="btn" data-banner="${i}">${esc(x[2])}</button></div>`).join("");
+  $("banners").querySelectorAll("[data-banner]").forEach(btn => btn.onclick = () => {
+    const x = b[+btn.dataset.banner]; if(x[3] === "restart") restartServer(); else showTab(x[3]); });
+
+  const up = Math.round((st.now - st.started) / 60);
+  $("ov-server").innerHTML = `
+    <dt>Dashboard</dt><dd>http://127.0.0.1:${st.port}/</dd>
+    <dt>Devices send to</dt><dd>${st.bind === "0.0.0.0" ? esc(st.lan_url ? st.lan_url + "/api/alert" : "port " + st.port + " on this PC's WiFi address") : "this PC only"}</dd>
+    <dt>mDNS</dt><dd>${esc(st.mdns)}</dd>
+    <dt>Running for</dt><dd>${up < 60 ? up + " min" : Math.round(up/60) + " h"}</dd>`;
+  setPill($("ov-tg-pill"), $("pill-tg").className.replace("pill", "").trim(), $("pill-tg").textContent.replace("Telegram ", ""));
+  $("ov-tg").innerHTML = `
+    <dt>Status</dt><dd>${!tg.enabled ? "Turned off" : tg.configured ? "Ready" : "Bot token or caregiver chat IDs missing"}</dd>
+    <dt>Bot</dt><dd>${tg.bot ? esc("@" + tg.bot) : "not checked yet"}</dd>
+    <dt>Caregiver chats</dt><dd>${tg.caregiver_chats}</dd>
+    <dt>Last delivered</dt><dd>${tg.last_ok_at ? ago(tg.last_ok_at) : "not since start"}</dd>
+    <dt>Last error</dt><dd>${tg.last_error ? esc(tg.last_error.reason) : "none"}</dd>`;
+
+  const sel = $("sim-type"), cur = sel.value;
+  sel.innerHTML = Object.entries(set.buttons).map(([n, x]) => `<option value="${esc(n)}">${esc(n)}. ${esc(x.icon)} ${esc(x.label)}</option>`).join("");
+  if(cur) sel.value = cur;
+  const us = $("sim-user"), curU = us.value;
+  us.innerHTML = `<option value="">No user (device only)</option>` + userList().map(u => `<option value="${esc(u.user_id)}">${esc(u.user_name || u.user_id)} (${esc(u.user_id)})</option>`).join("");
+  if(curU) us.value = curU;
+
+  const devs = S.devices;
+  $("ov-devices").innerHTML = devs.length ? `<table><thead><tr><th>User / device</th><th>Last heard</th><th>Last button</th><th>Battery</th><th>RSSI</th><th>Address</th><th>Alerts</th><th></th></tr></thead><tbody>` +
+    devs.map(d => `<tr><td><b>${esc(who(d.user_name, d.user_id) || d.device_id)}</b><br><span class="muted small">device <span class="mono">${esc(d.device_id)}</span></span>
+      ${d.online ? "" : ' <span class="badge bad">offline</span>'}</td>
+      <td title="${esc(fmtTime(d.last_seen))}">${ago(d.last_seen)}</td><td>${esc(d.last_label ?? "-")}</td>
+      <td>${d.battery_pct ?? "-"}% <span class="muted small">${d.battery_mv ?? ""} mV</span></td>
+      <td>${d.rssi ?? "-"} dBm</td><td class="mono">${esc(d.last_ip)}</td><td>${d.events}</td>
+      <td><button class="btn small" data-forget="${esc(d.device_id)}">Forget</button></td></tr>`).join("") + `</tbody></table>`
+    : `<p class="muted">No device has sent an alert yet. Press a button on the ESP32, or use "Send a test press" above to check Telegram.</p>`;
+  $("ov-devices").querySelectorAll("[data-forget]").forEach(btn => btn.onclick = () => act(btn, async () => {
+    await api("/api/devices/forget", {device_id: btn.dataset.forget}); }));
+
+  $("ov-recent").innerHTML = eventTable(S.events.slice(0, 8), true);
+  bindEventRows($("ov-recent"));
+}
+
+// ---------- alerts ----------
+function eventUser(e){
+  return `<b>${esc(who(e.user_name, e.user_id) || deviceName(e.device_id))}</b>`;
+}
+function eventRow(e){
+  const b = buttonInfo(e.type);
+  return `<tr class="${esc(e.status.replace(" ", ""))} clickable${hlEvent && e.event_id === hlEvent ? " hl" : ""}" data-evt="${esc(e.event_id)}">
+    <td>${fmtTime(e.at)}</td><td><b>${esc(e.status)}</b></td>
+    <td>${eventUser(e)}</td><td class="mono">${esc(e.device_id)}</td>
+    <td>${esc(b.icon)} ${esc(e.label ?? b.label)}</td><td>${esc(e.message ?? "")}</td><td>${esc(e.location ?? "")}</td>
+    <td class="mono">${esc(e.event_id)}</td>
+    <td>${e.battery_mv ?? "-"}</td><td>${e.rssi ?? "-"}</td><td>${esc(e.telegram)}</td><td class="mono">${esc(e.client_ip ?? "")}</td></tr>`;
+}
+function eventTable(list, compact){
+  if(!list.length) return `<p class="muted">Nothing yet.</p>`;
+  return `<table><thead><tr><th>Time (IST)</th><th>Result</th><th>User</th><th>Device</th><th>Button</th><th>Message</th><th>Location</th><th>Event</th><th>Battery</th><th>RSSI</th><th>Telegram</th><th>From</th></tr></thead><tbody>${list.map(eventRow).join("")}</tbody></table>`;
+}
+function bindEventRows(root){ root.querySelectorAll("tr[data-evt]").forEach(tr => tr.onclick = () => focusEvent(tr.dataset.evt)); }
+function renderEvents(){
+  const st = $("ev-status").value, q = $("ev-search").value.toLowerCase();
+  const list = S.events.filter(e => (!st || e.status === st) &&
+    (!q || [e.user_id, e.user_name, e.message, e.location, e.device_id, deviceName(e.device_id), e.event_id, e.label, e.telegram, e.client_ip].join(" ").toLowerCase().includes(q)));
+  $("ev-body").innerHTML = list.map(eventRow).join("") || `<tr><td colspan="12" class="muted">No alerts match.</td></tr>`;
+  bindEventRows($("ev-body"));
+}
+$("ev-status").onchange = renderEvents; $("ev-search").oninput = renderEvents;
+
+function focusEvent(evt){
+  hlEvent = evt;
+  $("lg-search").value = evt;
+  document.querySelectorAll(".lg-src").forEach(c => c.checked = true);
+  renderLogs(); renderSerial(true); renderEvents();
+  showTab("logs");
+}
+
+// ---------- unified log ----------
+function logFilters(){
+  return {src: new Set([...document.querySelectorAll(".lg-src")].filter(c => c.checked).map(c => c.value)),
+          lvl: $("lg-level").value, q: $("lg-search").value.toLowerCase()};
+}
+function logMatches(l, f){
+  if(!f.src.has(l.source)) return false;
+  if(f.lvl === "warn" && l.level === "info") return false;
+  if(f.lvl === "error" && l.level !== "error") return false;
+  if(f.q && !(l.message + " " + (l.device_id || "") + " " + (l.event_id || "")).toLowerCase().includes(f.q)) return false;
+  return true;
+}
+function logRow(l){
+  return `<tr class="${hlEvent && l.event_id === hlEvent ? "hl" : ""}"><td class="mono">${fmtTime(l.at)}</td>
+    <td><span class="src ${esc(l.source)}">${esc(l.source)}</span></td>
+    <td>${l.device_id ? esc(deviceName(l.device_id)) : ""}</td><td class="mono">${esc(l.event_id ?? "")}</td>
+    <td class="lvl-${esc(l.level)}">${esc(l.message)}</td></tr>`;
+}
+function renderLogs(){
+  const f = logFilters(); const out = [];
+  for(let i = S.logs.length - 1; i >= 0 && out.length < 1000; i--){ if(logMatches(S.logs[i], f)) out.push(logRow(S.logs[i])); }
+  $("lg-body").innerHTML = out.join("") || `<tr><td colspan="5" class="muted">Nothing logged matches.</td></tr>`;
+}
+document.querySelectorAll(".lg-src").forEach(c => c.onchange = renderLogs);
+$("lg-level").onchange = renderLogs;
+$("lg-search").oninput = () => { if(!$("lg-search").value) hlEvent = null; renderLogs(); };
+$("btn-clear-log").onclick = () => { if(confirm("Delete the whole log (device, server and Telegram lines)? Alerts are kept.")) act($("btn-clear-log"), async () => {
+  await api("/api/logs/clear", {}); S.logs = []; renderLogs(); renderSerial(true); }); };
+
+// ---------- live view ----------
+function termLine(l){
+  const cls = "ln" + (l.level === "error" ? " err" : l.level === "warn" ? " warn" : "") + (hlEvent && l.event_id === hlEvent ? " hl" : "");
+  const evt = l.event_id ? ` data-evt="${esc(l.event_id)}"` : "";
+  return `<div class="${cls}"${evt}><span class="t">${fmtClock(l.at)}</span>${esc(`[${l.source}] ${l.message}`)}</div>`;
+}
+function termMatches(l){
+  const q = $("se-filter").value.toLowerCase();
+  return !q || l.message.toLowerCase().includes(q);
+}
+function renderSerial(full){
+  const srv = S.logs.filter(termMatches).map(termLine);
+  $("se-server").innerHTML = srv.slice(-1000).join("") || `<div class="muted">Nothing logged yet.</div>`;
+  bindTerm(); scrollTerms(full);
+}
+function bindTerm(){
+  document.querySelectorAll(".term [data-evt]").forEach(el => el.onclick = () => {
+    hlEvent = hlEvent === el.dataset.evt ? null : el.dataset.evt; renderSerial(false); renderLogs(); renderEvents(); });
+}
+function scrollTerms(force){
+  if(!$("se-autoscroll").checked && !force) return;
+  const t = $("se-server"); t.scrollTop = t.scrollHeight;
+}
+function appendTerm(l){
+  if(!termMatches(l)) return;
+  const t = $("se-server");
+  if(t.firstElementChild && t.firstElementChild.classList.contains("muted")) t.innerHTML = "";
+  t.insertAdjacentHTML("beforeend", termLine(l));
+  while(t.childElementCount > 1000) t.firstElementChild.remove();
+  bindTerm();
+  if($("se-autoscroll").checked) t.scrollTop = t.scrollHeight;
+}
+$("se-clear").onclick = () => { $("se-server").innerHTML = ""; };
+$("se-filter").oninput = () => renderSerial(false);
+
+// ---------- settings ----------
+// Each card is refilled only when its own settings change, so unsaved edits elsewhere survive.
+const FILL = {
+  telegram(s){
+    $("tg-enabled").checked = s.telegram.enabled;
+    $("tg-token").value = "";
+    $("tg-token-current").innerHTML = s.telegram.bot_token_set ? `Current token: <code>${esc(s.telegram.bot_token)}</code>` : "No token set yet. Create a bot with @BotFather.";
+  },
+  device_api_key(s){ $("sec-current").textContent = s.device_api_key_set ? s.device_api_key : "not set"; $("sec-key").value = ""; },
+  startup(s){
+    $("st-browser").checked = s.startup.open_browser;
+    $("st-autostart").checked = S.autostart.enabled;
+    $("st-autostart").disabled = !S.autostart.supported;
+    if(!S.autostart.supported) $("st-autostart-help").textContent = "Only available when the server runs on Windows.";
+  },
+  caregivers(s){ fillCaregivers(s.caregivers); },
+  buttons(s){ fillButtons(s.buttons); },
+  monitoring(s){
+    $("mo-offline").checked = s.monitoring.offline_alerts; $("mo-minutes").value = s.monitoring.offline_after_min;
+    $("ba-empty").value = s.battery.empty_mv; $("ba-full").value = s.battery.full_mv; $("mo-retention").value = s.retention_days;
+  },
+  server(s){ $("nw-port").value = s.server.port; $("nw-bind").value = s.server.bind; $("nw-mdns").checked = s.server.mdns; $("nw-ip").value = s.server.announce_ip; },
+};
+FILL.battery = FILL.retention_days = FILL.monitoring;
+function fillSettings(keys){
+  for(const k of (keys || Object.keys(FILL))) if(FILL[k]) FILL[k](S.settings);
+}
+function changedKeys(oldS, newS){
+  return Object.keys(FILL).filter(k => JSON.stringify(oldS[k]) !== JSON.stringify(newS[k]) ||
+    (k === "device_api_key" && oldS.device_api_key_set !== newS.device_api_key_set) ||
+    (k === "telegram" && oldS.telegram.bot_token_set !== newS.telegram.bot_token_set));
+}
+function fillButtons(btns){
+  $("bt-body").innerHTML = Object.entries(btns).sort((a, b) => +a[0] - +b[0]).map(([n, b]) => buttonRow(n, b)).join("");
+}
+function buttonRow(n, b){
+  return `<tr><td><input type="number" class="bt-n" value="${esc(n)}" min="0" style="width:60px"></td>
+    <td><input type="text" class="bt-icon" value="${esc(b.icon)}" style="width:50px"></td>
+    <td><input type="text" class="bt-label" value="${esc(b.label)}" maxlength="60"></td>
+    <td><input type="checkbox" class="bt-alert" ${b.alert ? "checked" : ""}></td>
+    <td><input type="checkbox" class="bt-silent" ${b.silent ? "checked" : ""}></td>
+    <td><button class="btn small" onclick="this.closest('tr').remove()">Remove</button></td></tr>`;
+}
+function userName(id){ const u = (S.users || []).find(x => x.user_id === id); return u && u.user_name ? u.user_name : ""; }
+function linkFor(id, code){
+  const bot = S.status.telegram.bot;
+  return bot ? `https://t.me/${bot}?start=${id}_${code}` : "";
+}
+function fillCaregivers(cg){
+  const rows = userList().map(u => caregiverRow(u.user_id, (cg[u.user_id] || {}).chat_ids || [], (cg[u.user_id] || {}).code || ""));
+  $("cg-body").innerHTML = rows.join("") || `<tr><td colspan="5" class="muted">No users yet. They appear here when an ESP32 sends its first alert, or add one.</td></tr>`;
+  $("cg-note").textContent = S.status.telegram.bot ? "" : "Add a bot token and Save to get the link for caregivers.";
+}
+function caregiverRow(id, chats, code){
+  const link = code ? linkFor(id, code) : "";
+  return `<tr data-regen="0"><td><input type="text" class="cg-id mono" value="${esc(id)}" ${id ? "readonly" : ""}></td>
+    <td class="muted">${esc(userName(id))}</td>
+    <td><input type="text" class="cg-chats mono" value="${esc(chats.join(", "))}" placeholder="e.g. 123456789"></td>
+    <td class="mono cg-code">${esc(code || "(on save)")}</td>
+    <td><button class="btn small" ${link ? `data-copy="${esc(link)}"` : "disabled"}>Copy link</button>
+      <button class="btn small" ${code ? "" : "disabled"} onclick="const tr=this.closest('tr');tr.dataset.regen='1';tr.querySelector('.cg-code').textContent='(new on save)'">New code</button>
+      <button class="btn small" onclick="this.closest('tr').remove()">Remove</button></td></tr>`;
+}
+$("cg-body").addEventListener("click", async e => { const b = e.target.closest("[data-copy]"); if(!b) return;
+  try { await navigator.clipboard.writeText(b.dataset.copy); toast("Link copied. Send it to the caregiver."); } catch(x){ toast(b.dataset.copy, true); } });
+$("cg-add").onclick = () => { $("cg-body").querySelector("td[colspan]")?.closest("tr").remove();
+  $("cg-body").insertAdjacentHTML("beforeend", caregiverRow("", [], "")); };
+$("cg-save").onclick = () => {
+  const cg = {};
+  for(const tr of $("cg-body").querySelectorAll("tr[data-regen]")){
+    const id = tr.querySelector(".cg-id").value.trim(); if(!id) continue;
+    if(id in cg) return toast("User " + id + " is listed twice", true);
+    cg[id] = {chat_ids: tr.querySelector(".cg-chats").value.split(/[\s,;]+/).filter(Boolean), regenerate: tr.dataset.regen === "1"};
+  }
+  saveSettings($("cg-save"), {caregivers: cg}, "Caregivers saved");
+};
+
+$("bt-add").onclick = () => { const used = [...document.querySelectorAll(".bt-n")].map(i => +i.value);
+  $("bt-body").insertAdjacentHTML("beforeend", buttonRow(String(Math.max(0, ...used) + 1), {icon: "🔔", label: "", alert: true, silent: false})); };
+
+async function saveSettings(btn, changes, msg){
+  return act(btn, async () => {
+    const r = await api("/api/settings", changes);
+    S.settings = r.settings; S.status.restart_pending = r.restart_needed;
+    fillSettings(Object.keys(changes)); renderAll();
+    toast(msg || "Saved" + (r.restart_needed ? ". Restart the server to apply network changes." : ""));
+    return r;
+  });
+}
+$("tg-save").onclick = () => {
+  const ch = {enabled: $("tg-enabled").checked};
+  if($("tg-token").value.trim()) ch.bot_token = $("tg-token").value.trim();
+  saveSettings($("tg-save"), {telegram: ch});
+};
+$("tg-clear-token").onclick = () => { if(confirm("Remove the bot token? Alerts will stop going to Telegram.")) saveSettings($("tg-clear-token"), {telegram: {bot_token: ""}}, "Token removed"); };
+$("tg-test").onclick = () => act($("tg-test"), async () => {
+  $("tg-result").innerHTML = `<span class="muted">Sending...</span>`;
+  const r = await api("/api/telegram/test", {});
+  if(r.error){ $("tg-result").innerHTML = `<span class="badge bad">failed</span> ${r.bot ? "Bot " + esc(r.bot) + ". " : ""}${esc(r.error)}`; return; }
+  $("tg-result").innerHTML = `Bot <b>${esc(r.bot)}</b><br>` + r.results.map(x =>
+    `${x.ok ? '<span class="badge ok">sent</span>' : '<span class="badge bad">failed</span>'} chat ${esc(x.chat)}${x.ok ? "" : ": " + esc(x.reason)}`).join("<br>");
+});
+$("sec-save").onclick = () => { const k = $("sec-key").value.trim(); if(!k) return toast("Paste a key first", true);
+  saveSettings($("sec-save"), {device_api_key: k}, "Device key saved"); };
+$("sec-rotate").onclick = () => {
+  if(!confirm("Make a new device key? Devices using the current key will be rejected until you put the new key in secrets.h and reflash.")) return;
+  act($("sec-rotate"), async () => { const r = await api("/api/key/rotate", {});
+    $("keydlg-key").textContent = r.key; $("keydlg").showModal(); });
+};
+$("keydlg-copy").onclick = async () => { try { await navigator.clipboard.writeText($("keydlg-key").textContent); toast("Copied"); } catch(e){ toast("Select the key and copy it", true); } };
+$("keydlg-close").onclick = () => { $("keydlg-key").textContent = ""; $("keydlg").close(); };
+$("st-save").onclick = () => saveSettings($("st-save"), {startup: {open_browser: $("st-browser").checked, autostart: $("st-autostart").checked}})
+  .then(() => api("/api/state").then(s => { S.autostart = s.autostart; fillSettings(["startup"]); }));
+$("bt-save").onclick = () => {
+  const btns = {};
+  for(const tr of $("bt-body").querySelectorAll("tr")){
+    const n = tr.querySelector(".bt-n").value.trim();
+    if(n in btns) return toast("Type " + n + " is listed twice", true);
+    btns[n] = {icon: tr.querySelector(".bt-icon").value, label: tr.querySelector(".bt-label").value,
+               alert: tr.querySelector(".bt-alert").checked, silent: tr.querySelector(".bt-silent").checked};
+  }
+  saveSettings($("bt-save"), {buttons: btns});
+};
+$("mo-save").onclick = () => saveSettings($("mo-save"), {
+  monitoring: {offline_alerts: $("mo-offline").checked, offline_after_min: +$("mo-minutes").value},
+  battery: {empty_mv: +$("ba-empty").value, full_mv: +$("ba-full").value}, retention_days: +$("mo-retention").value});
+$("nw-save").onclick = () => saveSettings($("nw-save"), {server: {port: +$("nw-port").value, bind: $("nw-bind").value,
+  mdns: $("nw-mdns").checked, announce_ip: $("nw-ip").value.trim()}});
+
+// ---------- test press ----------
+$("btn-sim").onclick = () => act($("btn-sim"), async () => {
+  const r = await api("/api/simulate", {type: +$("sim-type").value, user_id: $("sim-user").value, message: $("sim-msg").value.trim()});
+  $("sim-result").textContent = "Server answered: " + r.status + ". Watch the Telegram column below.";
+});
+
+// ---------- restart / stop ----------
+async function waitForServer(port){
+  for(let i = 0; i < 60; i++){
+    await new Promise(r => setTimeout(r, 1000));
+    try { const r = await fetch(`http://127.0.0.1:${port}/api/health`, {cache: "no-store"}); if(r.ok){ location.href = `http://127.0.0.1:${port}/`; return; } } catch(e) {}
+  }
+  toast("The server did not come back. Check data/launcher.log, or run start.bat.", true);
+}
+async function restartServer(){
+  const port = S.settings.server.port;
+  await act($("btn-restart"), async () => { await api("/api/server/restart", {});
+    setPill($("pill-server"), "warn", "Restarting..."); waitForServer(port); });
+}
+$("btn-restart").onclick = restartServer;
+$("btn-stop").onclick = () => { if(!confirm("Stop the server? Alerts from the ESP32 will not be received until you run start.bat again.")) return;
+  act($("btn-stop"), async () => { await api("/api/server/stop", {}); setPill($("pill-server"), "bad", "Stopped");
+    document.body.insertAdjacentHTML("afterbegin", `<div class="banner bad" style="margin:0;border-radius:0">The server is stopped. Double-click start.bat to start it again.</div>`); }); };
+
+// ---------- live updates ----------
+function connectStream(){
+  const es = new EventSource("/api/stream");
+  let first = true;
+  es.onopen = () => { if(!first) load().catch(() => {}); first = false; };
+  es.onerror = () => setPill($("pill-server"), "bad", "Server not reachable");
+  es.onmessage = m => {
+    if(!S) return;
+    const {kind, data} = JSON.parse(m.data);
+    if(kind === "event"){
+      const i = S.events.findIndex(e => e.id === data.id);
+      if(i >= 0) S.events[i] = data; else { S.events.unshift(data); S.events.length = Math.min(S.events.length, 500); }
+      renderEvents(); renderOverview();
+    } else if(kind === "log"){
+      S.logs.push(data); if(S.logs.length > MAX_LOGS) S.logs.splice(0, S.logs.length - MAX_LOGS);
+      if(logMatches(data, logFilters())) $("lg-body").insertAdjacentHTML("afterbegin", logRow(data));
+      appendTerm(data);
+    } else if(kind === "devices"){ S.devices = data; renderOverview(); }
+    else if(kind === "users"){ S.users = data; renderOverview(); }
+    else if(kind === "settings"){ const keys = changedKeys(S.settings, data); S.settings = data; fillSettings(keys); renderAll(); }
+    else if(kind === "status"){ const botChanged = S.status.telegram.bot !== data.telegram.bot;
+      S.status = data; renderHeader(); renderOverview(); if(botChanged) fillSettings(["caregivers"]); }
+  };
+}
+setInterval(() => { if(S) api("/api/status").then(st => { const botChanged = S.status.telegram.bot !== st.telegram.bot;
+  S.status = st; renderHeader(); renderOverview(); if(botChanged) fillSettings(["caregivers"]); }).catch(() => {}); }, 15000);
+
+load().then(() => {
+  try { const t = localStorage.getItem("tab"); if(t && $("tab-" + t)) showTab(t); } catch(e) {}
+  connectStream();
+}).catch(e => { setPill($("pill-server"), "bad", "Cannot load"); toast(e.message, true); });
+</script>
+</body>
+</html>

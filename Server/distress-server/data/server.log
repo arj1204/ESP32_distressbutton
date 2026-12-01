@@ -1,0 +1,29 @@
+[SERVER] INFO: Server started on port 8000 (reachable from WiFi)
+[SERVER] INFO: Announcing _distress._tcp at 192.168.0.44:8000
+[SERVER] WARN: Device key replaced. Devices using the old key will be rejected until reflashed.
+[DEVICE] INFO: Alert 'I need help' | user king (0001) | battery 3900 mV (67%) | rssi -57 | from 192.168.0.22
+[TELEGRAM] INFO: Sent to chat 1243901668
+[DEVICE] INFO: Alert 'I'm overwhelmed' | user king (0001) | battery 3900 mV (67%) | rssi -55 | from 192.168.0.22
+[TELEGRAM] INFO: Sent to chat 1243901668
+[DEVICE] INFO: Alert 'I want to leave' | user king (0001) | battery 3900 mV (67%) | rssi -59 | from 192.168.0.22
+[TELEGRAM] INFO: Sent to chat 1243901668
+[DEVICE] INFO: Alert 'I need a break' | user king (0001) | battery 3900 mV (67%) | rssi -57 | from 192.168.0.22
+[TELEGRAM] INFO: Sent to chat 1243901668
+[DEVICE] INFO: Alert 'I'm hungry' | user king (0001) | battery 3900 mV (67%) | rssi -59 | from 192.168.0.22
+[TELEGRAM] INFO: Sent to chat 1243901668 (silent)
+[DEVICE] INFO: Alert 'I'm okay' | user king (0001) | battery 3900 mV (67%) | rssi -60 | from 192.168.0.22
+[TELEGRAM] INFO: Sent to chat 1243901668 (silent)
+[DEVICE] INFO: Alert 'I want to leave' | user king (0001) | battery 3900 mV (67%) | rssi -54 | from 192.168.0.22
+[TELEGRAM] INFO: Sent to chat 1243901668
+[DEVICE] INFO: Alert 'I need help' | user king (0001) | battery 3900 mV (67%) | rssi -59 | from 192.168.0.22
+[TELEGRAM] INFO: Sent to chat 1243901668
+[DEVICE] INFO: Alert 'I'm okay' | user king (0001) | battery 3900 mV (67%) | rssi -50 | from 192.168.0.22
+[TELEGRAM] INFO: Sent to chat 1243901668 (silent)
+[DEVICE] INFO: Alert 'I'm okay' | user king (0001) | battery 3900 mV (67%) | rssi -60 | from 192.168.0.22
+[TELEGRAM] INFO: Sent to chat 1243901668 (silent)
+[DEVICE] INFO: Alert 'I need help' | user king (0001) | battery 3900 mV (67%) | rssi -58 | from 192.168.0.22
+[TELEGRAM] INFO: Sent to chat 1243901668
+[DEVICE] INFO: Alert 'I'm okay' | user king (0001) | battery 3900 mV (67%) | rssi -54 | from 192.168.0.22
+[TELEGRAM] INFO: Sent to chat 1243901668 (silent)
+[SERVER] INFO: Stopping (use start.bat to start again)
+[SERVER] INFO: Server stopped
