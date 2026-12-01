@@ -1,24 +1,20 @@
 #include <Arduino.h>
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include <Preferences.h>
 #include <time.h>
 #include "config.h"
 #include "secrets.h"
 #include "wifi_network.h"
+#include "device_config.h"
 
 #if ENABLE_WIFI_SETUP
 #include <WiFiMulti.h>
 #include <WiFiManager.h>
 #endif
-#if ENABLE_SERVER_DISCOVERY
-#include <ESPmDNS.h>
-#endif
-#if ENABLE_SERVER_DISCOVERY && VERIFY_SERVER
-#include "mbedtls/md.h"
-#endif
 
-static const size_t URL_LEN = 101;   // longest server address we keep, plus 1
+static const size_t URL_LEN = 129;   // longest server address we keep, plus 1
 
 // Turns what someone typed ("192.168.1.5:8000", "http://host:8000/") into a full alert URL.
 static void makeAlertUrl(const char* typed, char* out, size_t len) {
@@ -29,10 +25,22 @@ static void makeAlertUrl(const char* typed, char* out, size_t len) {
   snprintf(out, len, "%s%.*s%s", scheme, (int)n, typed, path);
 }
 
+// Copies a String into out, escaping characters that would break JSON.
+static void jsonEscape(const String& in, char* out, size_t len) {
+  size_t o = 0;
+  for (size_t i = 0; i < in.length() && o + 2 < len; i++) {
+    char c = in[i];
+    if (c == '"' || c == '\\') { out[o++] = '\\'; out[o++] = c; }
+    else if ((uint8_t)c < 0x20) { out[o++] = ' '; }
+    else                        { out[o++] = c; }
+  }
+  out[o] = '\0';
+}
+
 // ============================================================
 //  SAVED WIFI NETWORKS AND SETUP PAGE  (ENABLE_WIFI_SETUP = 1)
 //  Flash namespace "wifi": n = count, sN = network name, pN = password,
-//  uN = server address typed for that network ("" = find it automatically)
+//  uN = server address typed for that network ("" = use /config.txt or SERVER_URL)
 // ============================================================
 #if ENABLE_WIFI_SETUP
 static const uint8_t MAX_NETWORKS = 5;
@@ -50,8 +58,9 @@ uint8_t savedNetworkCount() {
   return n;
 }
 
-// Saves a network. Same name again: updates it. List full: drops the oldest.
-static void saveNetwork(const String& ssid, const String& pass, const String& server) {
+// Saves a network. Same name again: updates it.
+// All slots full: nothing is saved and false is returned (use the erase combo first).
+static bool saveNetwork(const String& ssid, const String& pass, const String& server) {
   char ks[4], kp[4], ku[4];
   Preferences p;
   p.begin("wifi", false);
@@ -63,21 +72,14 @@ static void saveNetwork(const String& ssid, const String& pass, const String& se
       makeKey(kp, 'p', i);  p.putString(kp, pass);
       makeKey(ku, 'u', i);  p.putString(ku, server);
       p.end();
-      return;
+      return true;
     }
   }
 
-  if (n >= MAX_NETWORKS) {                           // full: shift down, losing slot 0
-    char k2[4];
-    for (uint8_t i = 1; i < MAX_NETWORKS; i++) {
-      const char prefixes[] = {'s', 'p', 'u'};
-      for (char c : prefixes) {
-        makeKey(ks, c, i - 1);
-        makeKey(k2, c, i);
-        p.putString(ks, p.getString(k2, ""));
-      }
-    }
-    n = MAX_NETWORKS - 1;
+  if (n >= MAX_NETWORKS) {                           // full: refuse, keep the existing ones
+    Serial.println("WiFi: Saved slots FULL!");
+    p.end();
+    return false;
   }
 
   makeKey(ks, 's', n);  p.putString(ks, ssid);
@@ -85,6 +87,7 @@ static void saveNetwork(const String& ssid, const String& pass, const String& se
   makeKey(ku, 'u', n);  p.putString(ku, server);
   p.putUChar("n", n + 1);
   p.end();
+  return true;
 }
 
 // Server address typed on the setup page for this network ("" if none).
@@ -107,6 +110,7 @@ static String typedServerFor(const String& ssid) {
 }
 
 // Opens the device's own WiFi network and a setup page. Blocks until saved or timed out.
+// Returns true only if the network was really saved.
 bool runSetupPortal(uint16_t timeoutSec) {
   char apName[40];
   snprintf(apName, sizeof(apName), "Distress-Setup-%s", DEVICE_ID);
@@ -116,24 +120,35 @@ bool runSetupPortal(uint16_t timeoutSec) {
   WiFiManager wm;
   WiFiManagerParameter info(infoHtml);
   WiFiManagerParameter serverField("server",
-      "Server address, e.g. 192.168.1.5:8000 (leave empty to find it automatically)",
+      "Server address, e.g. 192.168.1.5:8000 (leave empty to use the config file)",
       "", URL_LEN - 1);
   wm.addParameter(&info);
   wm.addParameter(&serverField);
   wm.setConfigPortalTimeout(timeoutSec);
 
   Serial.printf("Setup page open: join WiFi \"%s\", then open http://192.168.4.1\n", apName);
-  bool ok = wm.startConfigPortal(apName, SETUP_AP_PASS);
-
-  if (ok) {
-    saveNetwork(WiFi.SSID(), WiFi.psk(), String(serverField.getValue()));
-    Serial.printf("Setup: saved \"%s\" (%u of %u slots used), server: %s\n",
-                  WiFi.SSID().c_str(), (unsigned)savedNetworkCount(), (unsigned)MAX_NETWORKS,
-                  strlen(serverField.getValue()) ? serverField.getValue() : "find automatically");
-  } else {
+  if (!wm.startConfigPortal(apName, SETUP_AP_PASS)) {
     Serial.println("Setup page closed without saving");
+    return false;
   }
-  return ok;
+
+  if (!saveNetwork(WiFi.SSID(), WiFi.psk(), String(serverField.getValue()))) {
+    Serial.printf("Setup: NOT saved, all %u slots are full. Hold the two combo buttons for "
+                  "10 s to erase them, then add the network again.\n", (unsigned)MAX_NETWORKS);
+    return false;
+  }
+  Serial.printf("Setup: saved \"%s\" (%u of %u slots used), server: %s\n",
+                WiFi.SSID().c_str(), (unsigned)savedNetworkCount(), (unsigned)MAX_NETWORKS,
+                strlen(serverField.getValue()) ? serverField.getValue() : "from config file");
+  return true;
+}
+
+// Erases every saved network and typed server address (two-button reset combo).
+void forgetAllNetworks() {
+  Preferences p;
+  p.begin("wifi", false);
+  p.clear();
+  p.end();
 }
 #endif  // ENABLE_WIFI_SETUP
 
@@ -184,160 +199,54 @@ void wifiOff() {
 }
 
 // ============================================================
-//  FINDING THE SERVER AUTOMATICALLY  (ENABLE_SERVER_DISCOVERY = 1)
-//  The server announces itself as "_distress._tcp" on the local network (mDNS).
-// ============================================================
-#if ENABLE_SERVER_DISCOVERY
-// Remembered between wakes (lost on power-off), so we don't search before every alert.
-RTC_DATA_ATTR static char cachedSsid[33]     = "";
-RTC_DATA_ATTR static char cachedUrl[URL_LEN] = "";
-
-#if VERIFY_SERVER
-// HMAC-SHA256 of msg using key, as 64 lowercase hex characters.
-static void hmacHex(const char* key, const char* msg, char out[65]) {
-  uint8_t mac[32];
-  const mbedtls_md_info_t* sha256 = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
-  mbedtls_md_hmac(sha256, (const unsigned char*)key, strlen(key),
-                  (const unsigned char*)msg, strlen(msg), mac);
-  for (int i = 0; i < 32; i++) snprintf(out + 2 * i, 3, "%02x", mac[i]);
-  out[64] = '\0';
-}
-
-// Asks a found server to prove it knows API_KEY: we send a random number, it must reply
-// with HMAC(API_KEY, number). A server without the key can't answer correctly.
-static bool verifyServer(const char* base) {
-  char nonce[17];
-  snprintf(nonce, sizeof(nonce), "%08lx%08lx",
-           (unsigned long)esp_random(), (unsigned long)esp_random());
-  char url[URL_LEN + 40];
-  snprintf(url, sizeof(url), "%s/api/hello?nonce=%s", base, nonce);
-
-  HTTPClient http;
-  http.begin(url);
-  http.setTimeout(4000);
-  int code = http.GET();
-  String body = (code == 200) ? http.getString() : String();
-  http.end();
-  if (code != 200) {
-    Serial.printf("Discovery: %s did not answer the key check (%d)\n", base, code);
-    return false;
-  }
-
-  char expected[65];
-  hmacHex(API_KEY, nonce, expected);
-  const char* p = strstr(body.c_str(), "\"proof\"");     // reply looks like {"proof":"<64 hex>"}
-  if (p) p = strchr(p + 7, ':');
-  if (p) p = strchr(p, '"');
-  bool ok = (p != nullptr) && strncmp(p + 1, expected, 64) == 0;
-  Serial.printf("Discovery: %s %s\n", base, ok ? "passed the key check" : "FAILED the key check, ignored");
-  return ok;
-}
-#endif  // VERIFY_SERVER
-
-// Looks for a distress server on this network. Writes its alert URL to out.
-static bool discoverServer(char* out, size_t len) {
-  if (!MDNS.begin(DEVICE_ID)) {
-    Serial.println("Discovery: could not start mDNS");
-    return false;
-  }
-  Serial.println("Discovery: looking for a distress server on this network...");
-  int n = MDNS.queryService("distress", "tcp");          // the server announces _distress._tcp
-  bool found = false;
-  for (int i = 0; i < n && !found; i++) {
-#if ESP_ARDUINO_VERSION_MAJOR >= 3
-    IPAddress ip = MDNS.address(i);
-#else
-    IPAddress ip = MDNS.IP(i);
-#endif
-    char base[48];
-    snprintf(base, sizeof(base), "http://%s:%u", ip.toString().c_str(), (unsigned)MDNS.port(i));
-#if VERIFY_SERVER
-    if (!verifyServer(base)) continue;
-#endif
-    snprintf(out, len, "%s/api/alert", base);
-    found = true;
-  }
-  MDNS.end();
-  if (found) Serial.printf("Discovery: using %s\n", out);
-  else       Serial.println("Discovery: no server found");
-  return found;
-}
-#endif  // ENABLE_SERVER_DISCOVERY
-
-// ============================================================
 //  WHERE TO SEND
 //  Order: address typed on the setup page for this network
-//       > remembered discovery for this network > new discovery > SERVER_URL
+//       > "server=" line in /config.txt > SERVER_URL in config.h
 // ============================================================
-static bool findServer(char* out, size_t len, bool searchAgain, bool* discovered) {
-  *discovered = false;
-  String ssid = WiFi.SSID();
-  (void)ssid;
-  (void)searchAgain;
-
+static bool findServer(char* out, size_t len) {
 #if ENABLE_WIFI_SETUP
-  String typed = typedServerFor(ssid);
-  if (typed.length() > 0) {
-    makeAlertUrl(typed.c_str(), out, len);
-    return true;
-  }
+  String typed = typedServerFor(WiFi.SSID());
+  if (typed.length() > 0) { makeAlertUrl(typed.c_str(), out, len); return true; }
 #endif
-
-#if ENABLE_SERVER_DISCOVERY
-  if (!searchAgain && cachedUrl[0] && strcmp(cachedSsid, ssid.c_str()) == 0) {
-    snprintf(out, len, "%s", cachedUrl);
-    *discovered = true;
-    return true;
-  }
-  if (discoverServer(out, len)) {
-    snprintf(cachedSsid, sizeof(cachedSsid), "%s", ssid.c_str());
-    snprintf(cachedUrl, sizeof(cachedUrl), "%s", out);
-    *discovered = true;
-    return true;
-  }
-  cachedUrl[0] = '\0';
-#endif
-
-  if (SERVER_URL[0]) {
-    snprintf(out, len, "%s", SERVER_URL);
-    return true;
-  }
+  const DeviceConfig& dc = deviceConfig();
+  if (dc.server.length() > 0) { makeAlertUrl(dc.server.c_str(), out, len); return true; }
+  if (SERVER_URL[0]) { snprintf(out, len, "%s", SERVER_URL); return true; }
   return false;
 }
-
-// ============================================================
-//  ERASE ALL SAVED NETWORKS  (two-button reset combo)
-// ============================================================
-#if ENABLE_WIFI_SETUP
-void forgetAllNetworks() {
-  Preferences p;
-  p.begin("wifi", false);
-  p.clear();                        // removes every saved network and typed server address
-  p.end();
-#if ENABLE_SERVER_DISCOVERY
-  cachedSsid[0] = '\0';             // forget the remembered server too
-  cachedUrl[0]  = '\0';
-#endif
-}
-#endif
 
 // ============================================================
 //  SENDING
 // ============================================================
 static int postAlert(const char* url, uint32_t eventId, uint8_t type, uint16_t batteryMv) {
-  char body[200];
+  const DeviceConfig& dc = deviceConfig();
+  char uid[40], uinfo[80], loc[80];
+  jsonEscape(dc.userId,   uid,   sizeof(uid));
+  jsonEscape(dc.userInfo, uinfo, sizeof(uinfo));
+  jsonEscape(dc.location, loc,   sizeof(loc));
+
+  char body[400];
   snprintf(body, sizeof(body),
-    "{\"device_id\":\"%s\",\"event_id\":\"%lu\",\"ts\":%lu,"
+    "{\"device_id\":\"%s\",\"user_id\":\"%s\",\"user_info\":\"%s\",\"location\":\"%s\","
+    "\"event_id\":\"%lu\",\"ts\":%lu,"
     "\"battery_mv\":%u,\"rssi\":%d,\"type\":%u}",
-    DEVICE_ID, (unsigned long)eventId, (unsigned long)time(nullptr),
+    DEVICE_ID, uid, uinfo, loc,
+    (unsigned long)eventId, (unsigned long)time(nullptr),
     (unsigned)batteryMv, (int)WiFi.RSSI(), (unsigned)type);
   Serial.printf("Sending to %s: %s\n", url, body);
 
+  WiFiClient plain;
+  WiFiClientSecure secure;
   HTTPClient http;
-  http.begin(url);
+  if (strncmp(url, "https://", 8) == 0) {
+    secure.setInsecure();            // TESTING ONLY: encrypts but does not verify the server.
+                                     // For real use: secure.setCACert(rootCaPem);
+    http.begin(secure, url);
+  } else {
+    http.begin(plain, url);
+  }
   http.setTimeout(8000);
   http.addHeader("Content-Type", "application/json");
-  http.addHeader("X-API-Key", API_KEY);
+  http.addHeader("X-API-Key", dc.apiKey.c_str());   // from config.txt (api_key=...)
   int code = http.POST(body);
   if (code < 0) Serial.printf("POST error: %s\n", HTTPClient::errorToString(code).c_str());
   else          Serial.printf("Server replied: %d\n", code);
@@ -346,24 +255,16 @@ static int postAlert(const char* url, uint32_t eventId, uint8_t type, uint16_t b
 }
 
 int sendAlert(uint32_t eventId, uint8_t type, uint16_t batteryMv) {
+  if (deviceConfig().apiKey.length() == 0) {                     // checked first: no WiFi time wasted
+    Serial.println("No API key: add a line api_key=... to config.txt "
+                   "(the same value as DEVICE_API_KEY in the server's .env)");
+    return -102;
+  }
   if (!connectWiFi(WIFI_TIMEOUT_MS)) return -100;                // no WiFi
-
   char url[URL_LEN];
-  bool discovered = false;
-  if (!findServer(url, sizeof(url), false, &discovered)) {
-    Serial.println("No server address: none found, none typed on the setup page, SERVER_URL empty");
+  if (!findServer(url, sizeof(url))) {
+    Serial.println("No server address: none typed on the setup page, none in /config.txt, SERVER_URL empty");
     return -101;
   }
-
-  int code = postAlert(url, eventId, type, batteryMv);
-
-#if ENABLE_SERVER_DISCOVERY
-  // A remembered/discovered server didn't answer: it may have restarted with a new address.
-  if (code < 0 && discovered) {
-    Serial.println("Send failed: looking for the server again");
-    if (findServer(url, sizeof(url), true, &discovered))
-      code = postAlert(url, eventId, type, batteryMv);
-  }
-#endif
-  return code;
+  return postAlert(url, eventId, type, batteryMv);
 }
